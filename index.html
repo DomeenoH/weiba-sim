@@ -128,6 +128,19 @@
   .soft-btn:active { transform: scale(0.93); }
   .soft-btn.icon-only { width: 31px; padding: 0; color: var(--muted); }
   .soft-btn.muted { opacity: 0.5; }
+  #fullscreen-btn[hidden] { display: none; }
+  #fullscreen-btn { color: #583623; padding-inline: 9px; }
+  #fullscreen-btn::after { content: ""; position: absolute; inset: -5px -1px; }
+  @media (max-width: 389px), (orientation: landscape) and (max-width: 810px) {
+    #fullscreen-btn { width: 31px; padding: 0; }
+    #fullscreen-label { display: none; }
+  }
+  @media (orientation: landscape) and (min-width: 560px) and (max-width: 620px) {
+    .topbar:has(#fullscreen-btn:not([hidden])) :is(.date-pill, #btn-hub, #btn-ledger) {
+      padding-inline: 3px;
+      font-size: 10.5px;
+    }
+  }
   .badge-dot {
     display: inline-flex;
     align-items: center;
@@ -1533,6 +1546,10 @@
     <div class="top-right">
       <button type="button" class="soft-btn" id="btn-hub">店务 <span class="badge-dot" id="pack-badge" style="display:none">0</span></button>
       <button type="button" class="soft-btn" id="btn-ledger">账本</button>
+      <button type="button" class="soft-btn" id="fullscreen-btn" hidden aria-label="进入全屏">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path/></svg>
+        <span id="fullscreen-label">全屏</span>
+      </button>
       <button type="button" class="soft-btn icon-only" id="mute-btn" aria-label="声音开关">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
       </button>
@@ -3354,7 +3371,10 @@ window.WEIBA_DATA = (() => {
         try {
           hostDy.onLifecycleChange(s => {
             if (!s) return;
-            if (s.scene) hostScene = s.scene;
+            if (s.scene && s.scene !== hostScene) {
+              hostScene = s.scene;
+              fullscreen.sceneChanged();
+            }
             if (s.type === 'hide' || s.visible === false) pause();
             else if (s.type === 'show' || s.visible === true) resume();
           });
@@ -3367,6 +3387,71 @@ window.WEIBA_DATA = (() => {
       window.addEventListener('focus', () => { if (!document.hidden) resume(); });
     }
 
+    // 推荐页只发出进入详情的请求。由抖音切换互动栏、分发安全区，并处理系统返回。
+    const fullscreen = (() => {
+      const host = IS_DY && getDy();
+      const detail = host && typeof host.enterDetail === 'function';
+      const root = document.documentElement;
+      const web = (!IS_DY || (canvasPreview && !detail)) && typeof weibaToyReady === 'undefined';
+      const request = web && (root.requestFullscreen || root.webkitRequestFullscreen);
+      const exit = web && (document.exitFullscreen || document.webkitExitFullscreen);
+      const supported = !!(request && exit && (document.fullscreenEnabled ?? document.webkitFullscreenEnabled ?? true));
+      const active = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+      const button = !IS_DY && document.getElementById('fullscreen-btn');
+      let timer = null, retryUntil = 0, switching = false;
+
+      function sync() {
+        if (!button) return;
+        const expanded = active();
+        button.setAttribute('aria-label', expanded ? '退出全屏' : '进入全屏');
+        button.querySelector('path').setAttribute('d', expanded
+          ? 'M1 5H5V1 M11 1V5H15 M15 11H11V15 M5 15V11H1'
+          : 'M2 6V2H6 M10 2H14V6 M14 10V14H10 M6 14H2V10');
+        document.getElementById('fullscreen-label').textContent = expanded ? '退出' : '全屏';
+      }
+      function sceneChanged() {
+        clearTimeout(timer);
+        timer = null;
+        retryUntil = 0;
+      }
+      function visible() {
+        return detail ? hostScene === 'feed' : supported;
+      }
+      function label() {
+        if (performance.now() < retryUntil) return '重试';
+        if (detail) return timer === null ? '全屏' : '进入中';
+        return active() ? '退出' : '全屏';
+      }
+      async function toggle() {
+        if (!visible() || timer !== null || switching) return;
+        if (detail) {
+          const fail = () => {
+            if (timer !== id) return;
+            sceneChanged();
+            retryUntil = performance.now() + 2500;
+          };
+          const id = timer = setTimeout(fail, 4000);
+          retryUntil = 0;
+          try { await host.enterDetail(); } catch (_) { fail(); }
+          return;
+        }
+        switching = true;
+        try {
+          if (active()) await exit.call(document);
+          else await request.call(root);
+        } catch (_) { showToast('全屏切换失败，请再试一次'); }
+        finally { switching = false; sync(); }
+      }
+      if (button && supported) {
+        sync();
+        button.hidden = false;
+        button.onclick = toggle;
+        document.addEventListener('fullscreenchange', sync);
+        document.addEventListener('webkitfullscreenchange', sync);
+      }
+      return { visible, label, toggle, sceneChanged };
+    })();
+
     function deferReady() {
       try {
         if (typeof dy !== 'undefined' && dy && typeof dy.deferFeedReady === 'function') return dy.deferFeedReady();
@@ -3374,7 +3459,7 @@ window.WEIBA_DATA = (() => {
       return () => {};
     }
 
-    return { vibrate, copy, storage, initSafeArea, lifecycle, deferReady };
+    return { vibrate, copy, storage, fullscreen, initSafeArea, lifecycle, deferReady };
   })();
 
   /* ==========================================================================
@@ -4212,10 +4297,18 @@ window.WEIBA_DATA = (() => {
       return ramp(.145,.32,side)*(1-ramp(dragon?.37:.22,dragon?.59:.45,y));
     }
 
+    // 部分移动画布返回 Uint8Array。提亮或还原透明边缘时，超过 255 的通道会回绕到 0。
+    // 用同一段内存的限幅视图，保持浏览器 ImageData 的舍入规则，无需逐帧拷贝。
+    function colorBytes(pixels) {
+      const data = pixels.data;
+      return data instanceof Uint8ClampedArray ? data
+        : new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength);
+    }
+
     // 只在首次播放时读贴图、计算深度和法线。纹理用预乘色，双线性采样不会产生黑边。
     function makeSurface(v, layer) {
       const image = v[layer], w = image.width, h = image.height;
-      const tex = image.getContext('2d').getImageData(0, 0, w, h).data;
+      const tex = colorBytes(image.getContext('2d').getImageData(0, 0, w, h));
       // 毛龙耳根与鬃毛之间原画留有 V 形缺口。用耳根下方同一列的毛色封住后脑，
       // 只补后片内部的凹处，不改源图或耳尖。转向两侧时前片滑走也不会漏出背景。
       if (layer==='back' && v.packId==='fluffy_dragon') {
@@ -4233,8 +4326,8 @@ window.WEIBA_DATA = (() => {
       const occupied = new Uint8Array(GRID*GRID);
       for (let y=0, i=0; y<h; y++) for (let x=0; x<w; x++, i+=4) {
         const a = tex[i+3] / 255;
-        if (!a) continue;
         tex[i] *= a; tex[i+1] *= a; tex[i+2] *= a;
+        if (!a) continue;
         const col = Math.floor(x*GRID/w), row = Math.floor(y*GRID/h);
         for (let r=Math.max(0,row-1); r<=Math.min(GRID-1,row+1); r++)
           for (let c=Math.max(0,col-1); c<=Math.min(GRID-1,col+1); c++) occupied[r*GRID+c] = 1;
@@ -4300,9 +4393,10 @@ window.WEIBA_DATA = (() => {
       const n=Math.min(280, Math.max(132, Math.round(width*(1+2*PAD))));
       if (!scratch || scratch.n!==n) {
         const canvas=makeOffscreen(n,n), ctx=canvas.getContext('2d',{willReadFrequently:true});
-        scratch={n,canvas,ctx,pixels:ctx.getImageData(0,0,n,n)};
+        const pixels=ctx.getImageData(0,0,n,n);
+        scratch={n,canvas,ctx,pixels,dst:colorBytes(pixels)};
       }
-      const {canvas,ctx,pixels}=scratch, dst=pixels.data, px=n/(1+2*PAD);
+      const {canvas,ctx,pixels,dst}=scratch, px=n/(1+2*PAD);
       dst.fill(0);
       // 按与正面相片的深度差做透视除法，零转角时投影严格回到原 UV。
       function project(a) {
@@ -7808,8 +7902,8 @@ window.WEIBA_DATA = (() => {
       if (e.target === mask && (sheetKind === 'hub' || sheetKind === 'ledger')) window.__weibaBridge.closeSheet();
     });
     document.addEventListener('keydown', e => {
-      // 按住回车时，焦点可能已从拆包移到新卡、换菜单或关闭后的入口。
-      if (e.repeat && e.key === 'Enter' && (sheetKind === 'hub' || e.target?.matches?.('#btn-cover-packs, #btn-hub'))) {
+      // 结算会把焦点移到自救按钮，放技能也会直接换成下一招。下一次操作要松开再按。
+      if (e.repeat && e.key === 'Enter' && e.target?.closest?.('button')) {
         e.preventDefault();
         return;
       }
@@ -8677,7 +8771,9 @@ window.WEIBA_DATA = (() => {
       const muteW = 31 * s, ledgerW = 44 * s;
       const hubW = Math.max(64 * s, 52 * s + g.measureText(String(st.hubBadge || '')).width);
       const muteX = right - muteW;
-      const ledgerX = muteX - 5 * s - ledgerW;
+      const full = Platform.fullscreen.visible();
+      const ledgerX = muteX - (full ? 68 : 5) * s - ledgerW;
+      if (full) drawFullscreen(muteX - 34 * s, 24 * s, s, false);
       const hubX = ledgerX - 5 * s - hubW;
 
       push('hub', hubX, btnY, hubW, btnH);
@@ -8950,6 +9046,29 @@ window.WEIBA_DATA = (() => {
       g.restore()
     }
     const goPanel = id=>id==='ledger'?window.__weibaBridge.ledger():window.__weibaBridge.hub(id);
+    function drawFullscreen(x, y, k, onPicture, compact = false) {
+      const control = Platform.fullscreen;
+      const label = control.label(), w = (compact ? 44 : 60)*k, h = 32*k;
+      const icon = !compact && label.length === 2;
+      push('fullscreen', x-w/2, y-h/2, w, h, 1);
+      pill(x-w/2,y-h/2,w,h,onPicture?'#FFFDF3':'#F3E8D9',{w:1.2,c:onPicture?'#BBA286':'#E3D2BA'});
+      if (icon) {
+        g.save();
+        g.translate(x-15*k, y);
+        g.scale(k,k);
+        g.lineWidth = 1.9; g.strokeStyle = brown; g.lineCap = g.lineJoin = 'round';
+        const corner = label === '退出' ? 2 : 6;
+        g.beginPath();
+        for (const i of [-1,1]) for (const j of [-1,1]) {
+          g.moveTo(i*(8-corner),j*corner); g.lineTo(i*corner,j*corner); g.lineTo(i*corner,j*(8-corner));
+        }
+        g.stroke();
+        g.restore();
+      }
+      ink(g,label,x+(icon ? 8*k : 0),y,13*k,brown,800,'center',w-6*k);
+      g.restore();
+      addHit(x-w/2,y-20*k,w,40*k,control.toggle,'fullscreen');
+    }
     function sound(st,x,y,size,onPicture){
       push('mute',x-size/2,y-size/2,size,size,1);
       const r=size*.40;
@@ -8993,6 +9112,8 @@ window.WEIBA_DATA = (() => {
       coverSky(X,-insetY,heroH+insetY,viewW,{x:L,y:48*u,w:sy<=railY?edge-L:w,h:sy-48*u});
       drawTorn(X,heroH-18*u,19*u,viewW);
       paper(age(pageAt),W/2,heroH);
+      const fullScale = Math.max(.93,u);
+      if (Platform.fullscreen.visible()) drawFullscreen(edge-42*u-34*fullScale,Math.max(20,24*u),fullScale,true);
       sound(st,edge-21*u,24*u,42*u,true);
       g.save();g.translate(L+53*u,24*u);g.rotate(-.075);
       box(g,-51*u,-13*u+2*u,102*u,26*u,7*u,brown);
@@ -9087,23 +9208,36 @@ window.WEIBA_DATA = (() => {
     }
 
     function drawWeekHeader(st,left,width,withWeather){
-      const x=left+15*S,w=width-30*S,k=withWeather ? Math.min(1,w/324) : Math.min(1.08,w/307);
-      const start=x+1,stop=x+w-45*k;
+      const full = Platform.fullscreen.visible();
+      // 短屏优先利用互动栏上方的安全宽度，按钮保持可点，窄时只显示「全屏」。
+      if (full && width < 320 && rightRail() > 52) {
+        left = 0;
+        width = rightRail() < H ? Math.min(viewW, layoutSnapshot.safeArea.right || viewW) - insetX : W;
+      }
+      const x=left+15*S, w=width-30*S, narrow=w<326;
+      const slots = narrow ? 93 : 109;
+      const k=Math.min(withWeather ? 1 : 1.08, full
+        ? (w-slots)/(withWeather ? 254 : 234)
+        : w/(withWeather ? 324 : 307));
+      const controls=full ? slots : 45*k, start=x+1, stop=x+w-controls;
       const ym=(withWeather?13:18)*k,bar=withWeather ? ym : 36*k;
-      if (withWeather) drawEnv(st,left,25*k,width-45*k);
+      if (withWeather) drawEnv(st,left,25*k,width-controls);
       pill(start,ym-11*k,117*k,22*k,st.fever?C.orange:C.butter);
       ink(g,st.date,start+58.5*k,ym+.2,11.6*k,st.fever?C.card:C.butterInk,850,'center',105*k);
-      ink(g,st.phase,start+127*k,ym,11.5*k,C.ink,750,'left',68*k);
+      ink(g,st.phase,start+(full?122:127)*k,ym,11.5*k,C.ink,750,'left',(full?50:68)*k);
       ink(g,'W'+st.weekNum+' / '+st.weekTotal,stop,ym,11.4*k,'#775033',800,'right',60*k);
-      const track = withWeather ? start+190*k : start;
+      const track = withWeather ? start+(full?177:190)*k : start;
       const span = stop-track-(withWeather ? 56*k : 0);
       const t=clamp((previousPct+(targetPct-previousPct)*ease(age(progressAt)/320,true))/100,0,1);
       pill(track,bar-2.5*k,span,5*k,'#E7D9C7');
       if(t>0)pill(track,bar-2.5*k,span*t,5*k,'#EF8B26');
       for (const fraction of [.186,.4419]){g.fillStyle=C.bg;g.fillRect(track+span*fraction,bar-3*k,2*k,6*k)}
       pill(track+Math.max(4*k,t*span)-4*k,bar-4*k,8*k,8*k,'#FFFFFF',{w:2*k,c:'#E48726'});
-      sound(st,x+w-20*k,21*k,40*k,false);
-      return withWeather ? Math.max(43*k, 25*k+16*S+3) : 45*k;
+      const buttonScale = full ? 1 : k;
+      if (full) drawFullscreen(x+w-(narrow ? 66 : 74),21,1,false,narrow);
+      sound(st,x+w-20*buttonScale,21*buttonScale,40*buttonScale,false);
+      const height=withWeather ? Math.max(43*k, 25*k+16*S+3) : 45*k;
+      return full ? Math.max(42,height) : height;
     }
     function drawShopActions(st,x,y,w,h){
       const gap=Math.min(5,Math.max(2,(w-220)/4)), tw=(w-4*gap)/5;
@@ -10350,7 +10484,7 @@ window.WEIBA_DATA = (() => {
       const hit = hitAt(x, y), time = performance.now();
       const playful = hit && ['stage','sticker','sky'].includes(hit.id);
       if (!hit || pending) return;
-      if (!playful && repeatedPress(x, y, /^(choose|next|halfDay|skill:|buyPack|pack1|packAll|claim:|unlock:|crew:|drink:|bailout:|archive:|restart:confirm|summary:replay)/.test(hit.id))) return;
+      if (!playful && repeatedPress(x, y, /^(fullscreen|choose|next|halfDay|skill:|buyPack|pack1|packAll|claim:|unlock:|crew:|drink:|bailout:|archive:|restart:confirm|summary:replay)/.test(hit.id))) return;
       pressed = hit.id ? { id: hit.id, at: time } : null;
       // 摸头像或点气泡只换台词，下一帧前仍可接着点。技能、选项等操作继续锁到重绘。
       if (hit.id !== 'pokeCompanion' && hit.id !== 'bubble') hits = [];
