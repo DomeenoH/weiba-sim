@@ -1,0 +1,15 @@
+{
+  "name": "weiba-sim",
+  "private": true,
+  "description": "尾巴咖啡车模拟经营的网页、抖音小站与哔哩哔哩 Toy 版本",
+  "scripts": {
+    "test": "node tests/run.mjs",
+    "build": "python3 build.py",
+    "build:web": "python3 build.py web",
+    "build:douyin": "python3 build.py douyin",
+    "build:toy": "python3 build.py toy"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2"
+  }
+}

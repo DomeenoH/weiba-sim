@@ -1,0 +1,15 @@
+.DS_Store
+node_modules/
+.env*
+.douyin-interact-bridge-cli/
+.playwright-cli/
+__pycache__/
+*.log
+*.zip
+/dist/
+/bilibili-build/
+/bilibili-build-audit.json
+/checks/
+/shots/
+/output/
+/iterations/
